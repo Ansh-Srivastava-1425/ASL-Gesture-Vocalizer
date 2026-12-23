@@ -29,16 +29,12 @@ void loop() {
 
   Serial.print("Thumb: ");
   Serial.print(thumb);
-
   Serial.print(" | Index: ");
   Serial.print(index);
-
   Serial.print(" | Middle: ");
   Serial.print(middle);
-
   Serial.print(" | Ring: ");
   Serial.print(ring);
-
   Serial.print(" | Little: ");
   Serial.println(little);
 
