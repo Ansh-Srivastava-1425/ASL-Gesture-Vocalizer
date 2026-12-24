@@ -3,18 +3,24 @@ import serial
 import time
 import pygame
 import os
+import re
 
 PORT = "COM19"
 BAUD_RATE = 115200
 
 AUDIO_FOLDER = r"C:\Users\Lenovo\OneDrive\Desktop\ASL-Gesture-Vocalizer\MP3"
 
+# Existing thresholds retained temporarily.
+# We will update these after fresh calibration.
 THRESHOLDS = {
     "Index": 12293,
     "Middle": 16344,
     "Ring": 15823,
     "Little": 2726
 }
+
+# Require several matching readings before accepting a gesture.
+CONFIRMATION_READINGS = 4
 
 GESTURES = {
     ("STRAIGHT", "STRAIGHT", "STRAIGHT", "STRAIGHT"): "HELLO",
@@ -38,30 +44,36 @@ def classify_finger(value, threshold):
 
 
 def parse_readings(line):
+    """Extract finger readings even when ACC/GYRO data follows them."""
+
     try:
-        parts = line.strip().split("|")
+        fingers = ["Index", "Middle", "Ring", "Little"]
         readings = {}
 
-        for part in parts:
-            name, value = part.split(":")
-            readings[name.strip()] = int(value.strip())
+        for finger in fingers:
+            match = re.search(
+                rf"\b{finger}\s*:\s*(-?\d+)",
+                line
+            )
 
-        required = ["Index", "Middle", "Ring", "Little"]
+            if not match:
+                return None
 
-        if not all(finger in readings for finger in required):
-            return None
+            readings[finger] = int(match.group(1))
 
         return readings
 
-    except (ValueError, KeyError):
+    except (ValueError, TypeError):
         return None
 
 
 def main():
-    print("SMART GLOVE - GESTURE RECOGNITION v0.3")
+    print("SMART GLOVE - GESTURE RECOGNITION v0.4")
     print("--------------------------------------")
 
     esp32 = None
+    candidate_gesture = None
+    candidate_count = 0
     last_gesture = None
 
     try:
@@ -69,14 +81,18 @@ def main():
 
         for filename in AUDIO_FILES.values():
             path = os.path.join(AUDIO_FOLDER, filename)
+
             if not os.path.isfile(path):
-                raise FileNotFoundError(f"Missing audio file: {path}")
+                raise FileNotFoundError(
+                    f"Missing audio file: {path}"
+                )
 
         esp32 = serial.Serial(PORT, BAUD_RATE, timeout=2)
         time.sleep(2)
 
         print("ESP32 connected successfully.")
         print("Laptop audio system ready.")
+        print(f"Gesture confirmation: {CONFIRMATION_READINGS} readings")
         print("Recognising gestures...\n")
 
         while True:
@@ -95,30 +111,50 @@ def main():
             fingers = ["Index", "Middle", "Ring", "Little"]
 
             pattern = tuple(
-                classify_finger(readings[finger], THRESHOLDS[finger])
+                classify_finger(
+                    readings[finger],
+                    THRESHOLDS[finger]
+                )
                 for finger in fingers
             )
 
-            gesture = GESTURES.get(pattern, "UNKNOWN")
+            detected_gesture = GESTURES.get(pattern, "UNKNOWN")
+
+            # Count consecutive matching readings.
+            if detected_gesture == candidate_gesture:
+                candidate_count += 1
+            else:
+                candidate_gesture = detected_gesture
+                candidate_count = 1
 
             print(
                 f"Index: {pattern[0]:8} | "
                 f"Middle: {pattern[1]:8} | "
                 f"Ring: {pattern[2]:8} | "
                 f"Little: {pattern[3]:8} | "
-                f"Gesture: {gesture}"
+                f"Detected: {detected_gesture:7} | "
+                f"Stable: {candidate_count}/{CONFIRMATION_READINGS}"
             )
 
-            if gesture != last_gesture:
-                if gesture in AUDIO_FILES:
-                    audio_path = os.path.join(
-                        AUDIO_FOLDER, AUDIO_FILES[gesture]
-                    )
-                    pygame.mixer.music.load(audio_path)
-                    pygame.mixer.music.play()
-                    print(f"Speaking: {gesture}\n")
+            # Accept only after enough consecutive readings.
+            if candidate_count >= CONFIRMATION_READINGS:
 
-                last_gesture = gesture
+                if candidate_gesture != last_gesture:
+
+                    if candidate_gesture in AUDIO_FILES:
+                        audio_path = os.path.join(
+                            AUDIO_FOLDER,
+                            AUDIO_FILES[candidate_gesture]
+                        )
+
+                        pygame.mixer.music.load(audio_path)
+                        pygame.mixer.music.play()
+
+                        print(
+                            f"\nSpeaking: {candidate_gesture}\n"
+                        )
+
+                    last_gesture = candidate_gesture
 
     except serial.SerialException as error:
         print(f"Serial connection error: {error}")
